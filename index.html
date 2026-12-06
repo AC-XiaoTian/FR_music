@@ -1739,6 +1739,34 @@ const au = $('#au');
 const API = 'https://zm.wwoyun.cn';
 // 原版 CDMusic 一直在用的网易云音源接口（付费/受限曲常能从这拿到直链）
 const LEGACY_URL = 'https://api.qijieya.cn/meting/?type=url&id=';
+// RicoMusic 的酷狗聚合网关（CORS 开放，按 hash 直出 320k 原曲）
+const KG_GATEWAY = 'https://yy.zddyr.top/lx/api/';
+async function kgDirect(t){
+  if (!t || !t.id) return null;
+  const name = encodeURIComponent(t.title + ' ' + String(t.artist || '').split(' / ')[0]);
+  const hash = encodeURIComponent(t.id);
+  const chain = ['320kmp3', '128kmp3'];
+  for (let i = 0; i < chain.length; i++){
+    try{
+      const j = await fetchJson(KG_GATEWAY + '?source=kg&name=' + name + '&songmid=' + hash + '&quality=' + chain[i], 7000);
+      const code = j && (j.code === 200 || j.code === '200');
+      if (code && /^https?:\/\//.test(j.url || '')) return j.url;
+    }catch(e){}
+  }
+  return null;
+}
+// vkeys 的 QQ 取流：songmid 直查；付费曲只回试听（kbps 极低 / 标"试听"）就放弃，交给后面的链路
+async function qqDirect(t){
+  if (!t || !t.id) return null;
+  try{
+    const j = await fetchJson('https://api.vkeys.cn/v2/music/tencent?mid=' + encodeURIComponent(t.id), 7000);
+    const d = j && j.data;
+    if (!d || !/^https?:\/\//.test(d.url || '')) return null;
+    const kbps = parseInt(String(d.kbps || '').replace(/[^\d]/g, ''), 10) || 0;
+    if (/试听/.test(d.quality || '') || (kbps > 0 && kbps < 96)) return null;
+    return String(d.url).replace(/^http:\/\//, 'https://');
+  }catch(e){ return null; }
+}
 let lyric = [], lyricIdx = -1, reqSeq = 0;
 
 async function fetchJson(url, ms){
@@ -2051,6 +2079,15 @@ async function ensureNeId(t){
 }
 async function resolveAudio(t){
   if (t.url && /^blob:/.test(t.url)) return t.url;
+  // 酷狗源：直接用 RicoMusic 那套网关按 hash 取 320k 原曲，不再绕去网易云找翻唱
+  if (t.src === 'kg' && t.id){
+    const direct = await kgDirect(t);
+    if (direct) return direct;
+  }
+  if (t.src === 'tx' && t.id){
+    const direct = await qqDirect(t);
+    if (direct) return direct;
+  }
   let nid = null;
   try{ nid = await ensureNeId(t); }
   catch(e){ setOffline(true); }
